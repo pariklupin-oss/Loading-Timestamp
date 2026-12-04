@@ -15,7 +15,35 @@
   if (!Array.isArray(state.customerNames)) state.customerNames = [];
   if (!Array.isArray(state.deletedItemIds)) state.deletedItemIds = [];
   if (!Array.isArray(state.pendingSaves)) state.pendingSaves = [];
-  const apiUrl = String(window.LOADING_API_URL || '').trim();
+  const SQL = window.LOADING_SQL && window.LOADING_SQL.url && window.LOADING_SQL.key ? window.LOADING_SQL : null;
+  const apiUrl = SQL ? 'sql' : String(window.LOADING_API_URL || '').trim();
+  // 04-12-2026: data now lives in SQL (Supabase Report_portal). server gets a copy every 5 minutes.
+  if (SQL && !state.sqlMode) { state.sqlMode = true; state.sqlDeletedConfirmed = [...(state.deletedItemIds || [])]; state.sqlKnownIds = []; state.sqlSince = null; }
+  if (!Array.isArray(state.sqlDeletedConfirmed)) state.sqlDeletedConfirmed = [];
+  if (!Array.isArray(state.sqlKnownIds)) state.sqlKnownIds = [];
+  const CODE_KEY = 'starish.loading.code';
+  function appCode() {
+    let code = ''; try { code = localStorage.getItem(CODE_KEY) || ''; } catch {}
+    if (!code) { code = String(prompt('Loading app code dalein (supervisor se poochein):') || '').trim(); if (code) try { localStorage.setItem(CODE_KEY, code); } catch {} }
+    if (!code) throw new Error('App code is required.');
+    return code;
+  }
+  async function rpc(fn, body) {
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 20000);
+    try {
+      const res = await fetch(`${SQL.url}/rest/v1/rpc/${fn}`, { method: 'POST', signal: ctrl.signal, headers: { apikey: SQL.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_code: appCode(), ...body }) });
+      const text = await res.text(); let data = null; try { data = JSON.parse(text); } catch {}
+      if (!res.ok) {
+        const msg = (data && (data.message || data.error)) || text || `Server error ${res.status}`;
+        if (/Wrong app code/i.test(msg)) { try { localStorage.removeItem(CODE_KEY); } catch {} throw new Error('Wrong app code. Refresh and enter the correct code.'); }
+        throw new Error(msg);
+      }
+      return data;
+    } catch (error) { if (error.name === 'AbortError') throw new Error('Server is taking too long. Check internet.'); throw error; }
+    finally { clearTimeout(timer); }
+  }
+  async function sqlSave(header, items) { return rpc('loading_save', { p_header: header, p_items: items || [] }); }
+
   let currentDetailLoadingId = null;
   let currentDetailHeaderIds = [];
   let editingItemId = null;
@@ -58,6 +86,13 @@
   }
   state.items = state.items.map(row => ({ ...row, start: normalizeClock(row.start), end: normalizeClock(row.end) }));
   function mergeSheetData(data) {
+    const sqlSince = data.serverTime || state.sqlSince, customersVer = data.customersVer !== undefined ? data.customersVer : state.customersVer;
+    const merged = mergeSheetDataInner(data);
+    state.sqlSince = sqlSince; state.customersVer = customersVer;
+    if (data.items) state.sqlKnownIds = [...new Set([...(state.sqlKnownIds || []), ...data.items.map(row => String(row.id))])].slice(-5000);
+    return merged;
+  }
+  function mergeSheetDataInner(data) {
     data.items = (data.items || []).map(row => ({ ...row, start: normalizeClock(row.start), end: normalizeClock(row.end) }));
     const local = state;
     const pendingHeaders = state.pendingSaves.map(row => row.header);
@@ -101,26 +136,33 @@
   function setStorageStatus(title, detail) {
     $$('.storage-note').forEach(note => { note.innerHTML = `<span>ⓘ</span><div><b>${escapeHtml(title)}</b><small>${escapeHtml(detail)}</small></div>`; });
   }
-  function loadSheetData() {
-    if (!apiUrl) return Promise.reject(new Error('Google Sheet connector URL is not configured.'));
-    return new Promise((resolve, reject) => {
-      const callback = `loadingSheetCallback_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const script = document.createElement('script');
-      const timer = setTimeout(() => finish(new Error('Timed out contacting the Google Sheet.')), 20000);
-      function finish(error, data) {
-        clearTimeout(timer); delete window[callback]; script.remove();
-        error ? reject(error) : data && data.ok ? resolve(data) : reject(new Error(data && data.error || 'Google Sheet did not return data.'));
-      }
-      window[callback] = data => finish(null, data);
-      script.onerror = () => finish(new Error('Google Sheet connection failed. Check sign-in, sharing access, and the deployment URL.'));
-      script.src = `${apiUrl}${apiUrl.includes('?') ? '&' : '?'}callback=${encodeURIComponent(callback)}&t=${Date.now()}`;
-      document.head.append(script);
+  async function loadSheetData() {
+    if (!SQL) return Promise.reject(new Error('Server connection is not configured.'));
+    const res = await rpc('loading_load', { p_since: state.sqlSince || null, p_days: 60, p_customers_ver: state.customersVer || null });
+    const headers = new Map(), items = [], deletedItemIds = [];
+    (res.rows || []).forEach(r => {
+      if (r.deleted) { deletedItemIds.push(String(r.id)); return; }
+      if (!headers.has(r.loadingId)) headers.set(r.loadingId, { id: r.loadingId, date: r.date, shift: r.shift, incharge: r.incharge, helperCount: Number(r.helperCount) || 0, createdAt: r.date });
+      items.push({ id: r.id, loadingId: r.loadingId, customer: r.customer, start: r.start, end: r.end, totalHours: r.totalHours === null ? null : Number(r.totalHours), vehicleNo: r.vehicleNo, vehicleFeet: r.vehicleFeet, remarks: r.remarks, check: r.check });
     });
+    return { ok: true, headers: [...headers.values()], items, deletedItemIds, customerNames: res.customers || [], customersVer: res.customersVer, serverTime: res.serverTime };
+  }
+  async function loadStageRows() {
+    if (!SQL) return;
+    const to = $('#gapTo').value || todayISO();
+    const fromDate = new Date(`${to}T00:00:00`); fromDate.setDate(fromDate.getDate() - 30);
+    const from = $('#gapFrom').value || fromDate.toISOString().slice(0, 10);
+    const key = `${from}|${to}`;
+    if (state.stageKey === key && state.stageLoadedAt && Date.now() - state.stageLoadedAt < 300000) return;
+    $('#gapSummary').textContent = 'Loading gap report…';
+    try { const res = await rpc('loading_stage_rows', { p_from: from, p_to: to }); state.stageRows = res.stageRows || []; state.stageKey = key; state.stageLoadedAt = Date.now(); persist(); }
+    catch (error) { showToast(error.message); }
+    renderGaps();
   }
   async function retryActiveShiftEntries(remote) {
     const active = state.activeShift;
     if (active) {
-      const remoteIds = new Set((remote.items || []).map(row => String(row.id)));
+      const remoteIds = new Set([...(remote.items || []).map(row => String(row.id)), ...(state.sqlKnownIds || [])]);
       const missing = state.items.filter(item => item.loadingId === active.id && !remoteIds.has(String(item.id)));
       if (missing.length) queueSave(active, missing);
     }
@@ -130,7 +172,7 @@
       const items = request.items.filter(item => !deleted.has(String(item.id)));
       if (request.items.length && !items.length) { clearQueuedSave(request.header.id); continue; }
       if (!saveMatches(remote, request.header, items)) {
-        await fetch(apiUrl, {method:'POST',mode:'no-cors',credentials:'include',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({action:'save',header:request.header,items})});
+        await sqlSave(request.header, items);
         remote = await loadSheetData();
         if (!saveMatches(remote, request.header, items)) throw new Error('Pending save/edit not yet confirmed. Changes stay saved on this phone and will retry.');
       }
@@ -142,24 +184,15 @@
     return count;
   }
   async function retryPendingDeletes(remote) {
-    if (!apiUrl) return 0;
-    const remoteDeleted = new Set((remote.deletedItemIds || []).map(String));
-    const pending = (state.deletedItemIds || []).map(String).filter(id => !remoteDeleted.has(id));
-    if (!pending.length) return 0;
-    await Promise.all(pending.map(itemId => fetch(apiUrl, {
-      method: 'POST', mode: 'no-cors', credentials: 'include',
-      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify({ action: 'deleteItem', itemId })
-    })));
-    const verified = await loadSheetData();
-    const confirmed = new Set((verified.deletedItemIds || []).map(String));
-    if (pending.some(id => !confirmed.has(id))) throw new Error('Delete request could not be confirmed in the Sheet. Deleted entries stay hidden on this phone and will retry after the connector is updated.');
-    mergeSheetData(verified);
-    persist();
+    if (!SQL) return 0;
+    const done = new Set([...(remote.deletedItemIds || []), ...(state.sqlDeletedConfirmed || [])].map(String));
+    const pending = (state.deletedItemIds || []).map(String).filter(id => !done.has(id));
+    for (const itemId of pending) { await rpc('loading_delete', { p_entry_id: itemId }); state.sqlDeletedConfirmed.push(itemId); }
+    if (pending.length) persist();
     return pending.length;
   }
   async function syncFromSheet() {
-    setStorageStatus('Connecting to Google Sheet…', 'Loading LOADING_HEADER and LOADING_ITEMS.');
+    setStorageStatus('Connecting to server…', 'Loading recent entries.');
     try {
       const data = await loadSheetData();
       const savedNames = state.inchargeNames || [];
@@ -172,9 +205,9 @@
       refreshCustomerOptions();
       const readyText = state.customerNames.length ? `${state.customerNames.length} customer names ready.` : 'CUSTOMER_MASTER has no customer names yet.';
       const updates = [deletedCount ? `${deletedCount} deletion${deletedCount === 1 ? '' : 's'} synced.` : '', recoveredCount ? `${recoveredCount} pending vehicle entr${recoveredCount === 1 ? 'y was' : 'ies were'} saved.` : ''].filter(Boolean).join(' ');
-      setStorageStatus('Connected to Google Sheet.', `${updates ? updates + ' ' : ''}${readyText} Loading entries sync across authorized devices.`);
+      setStorageStatus('Connected to server.', `${updates ? updates + ' ' : ''}${readyText} Loading entries sync across authorized devices.`);
     } catch (error) {
-      setStorageStatus('Google Sheet sync is unavailable.', `${error.message} Entries currently stay in this browser.`);
+      setStorageStatus('server sync is unavailable.', `${error.message} Entries currently stay in this browser.`);
     }
   }
   function hoursBetween(start, end) {
@@ -195,7 +228,7 @@
     $$('.nav-item').forEach(el => el.classList.toggle('selected', el.dataset.view === view));
     if (view === 'home') renderHome();
     if (view === 'reports') renderReports();
-    if (view === 'gaps') renderGaps();
+    if (view === 'gaps') { renderGaps(); loadStageRows(); }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   function addVehicleRow(data = {}) {
@@ -357,7 +390,7 @@
     $('#editStart').value = item.start || '';
     $('#editEnd').value = item.end || '';
     $('#editRemarks').value = item.remarks || '';
-    $('#editVehicleStatus').textContent = apiUrl ? 'Changes will be saved to the connected sheet.' : 'Changes will be saved on this device only.';
+    $('#editVehicleStatus').textContent = apiUrl ? 'Changes will be saved to the server.' : 'Changes will be saved on this device only.';
     $('#loadingDetailsDialog').close();
     $('#editVehicleDialog').showModal();
   }
@@ -377,8 +410,8 @@
       if (currentDetailLoadingId) showLoadingDetails(currentDetailLoadingId);
       showToast('Vehicle entry deleted and synced.');
     } catch (error) {
-      setStorageStatus('Delete is waiting for Google Sheet sync.', `${error.message} Entry is deleted from this phone; pending delete will retry when the connector is ready.`);
-      showToast('Deleted on this phone. Sheet sync will retry.');
+      setStorageStatus('Delete is waiting for server sync.', `${error.message} Entry is deleted from this phone; pending delete will retry when the connector is ready.`);
+      showToast('Deleted on this phone. Server sync will retry.');
     }
   }
   function openEditShift() {
@@ -389,7 +422,7 @@
     $('#editShiftName').value = String(header.shift || 'DAY').toUpperCase();
     $('#editShiftIncharge').value = displayIncharge(header.incharge);
     $('#editShiftHelpers').value = Number(header.helperCount) || 0;
-    $('#editShiftStatus').textContent = apiUrl ? 'Changes will be saved to the connected sheet.' : 'Changes will be saved on this device only.';
+    $('#editShiftStatus').textContent = apiUrl ? 'Changes will be saved to the server.' : 'Changes will be saved on this device only.';
     $('#loadingDetailsDialog').close();
     $('#editShiftDialog').showModal();
   }
@@ -407,22 +440,22 @@
     if (apiUrl) queueSave(header, [updated]);
     try {
       if (apiUrl) {
-        await fetch(apiUrl, { method: 'POST', mode: 'no-cors', credentials: 'include', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: JSON.stringify({ action: 'save', header, items: [updated] }) });
+        await sqlSave(header, [updated]);
         const remote = await loadSheetData();
         const saved = (remote.items || []).find(row => row.id === updated.id);
-        if (!saved || saved.vehicleNo !== updated.vehicleNo || saved.start !== updated.start || saved.end !== updated.end || saved.customer !== updated.customer) throw new Error('Edited entry could not be confirmed in the Sheet.');
+        if (!saved || saved.vehicleNo !== updated.vehicleNo || saved.start !== updated.start || saved.end !== updated.end || saved.customer !== updated.customer) throw new Error('Edited entry could not be confirmed in the server.');
         clearQueuedSave(header.id);
         mergeSheetData(remote);
         synced = true;
       } else state.items[index] = updated;
     } catch (error) {
       state.items[index] = updated;
-      setStorageStatus('Edit could not be confirmed in Google Sheet.', `${error.message} The edited entry is saved only in this browser.`);
+      setStorageStatus('Edit could not be confirmed in server.', `${error.message} The edited entry is saved only in this browser.`);
     }
     persist(); refreshCustomerOptions(); renderHome(); renderReports();
     $('#editVehicleDialog').close();
     if (currentDetailLoadingId) showLoadingDetails(currentDetailLoadingId);
-    showToast(synced ? 'Vehicle entry updated.' : 'Updated on this device only; Sheet sync needs checking.');
+    showToast(synced ? 'Vehicle entry updated.' : 'Updated on this device only; Server sync needs checking.');
     submit.disabled = false;
   }
   async function saveEditedShift(event) {
@@ -439,24 +472,24 @@
     if (apiUrl) updates.forEach(row => queueSave(row, []));
     try {
       if (apiUrl) {
-        for (const row of updates) await fetch(apiUrl, { method: 'POST', mode: 'no-cors', credentials: 'include', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: JSON.stringify({ action: 'save', header: row, items: [] }) });
+        for (const row of updates) await sqlSave(row, []);
         const remote = await loadSheetData();
         const savedHeaders = (remote.headers || []).filter(row => affectedIds.includes(row.id));
-        if (savedHeaders.length !== updates.length || savedHeaders.some(saved => saved.date !== updated.date || String(saved.shift).toUpperCase() !== updated.shift || displayIncharge(saved.incharge).toUpperCase() !== displayIncharge(updated.incharge).toUpperCase() || Number(saved.helperCount) !== updated.helperCount)) throw new Error('Edited shift could not be confirmed in the Sheet.');
+        if (savedHeaders.length !== updates.length || savedHeaders.some(saved => saved.date !== updated.date || String(saved.shift).toUpperCase() !== updated.shift || displayIncharge(saved.incharge).toUpperCase() !== displayIncharge(updated.incharge).toUpperCase() || Number(saved.helperCount) !== updated.helperCount)) throw new Error('Edited shift could not be confirmed in the server.');
         updates.forEach(row => clearQueuedSave(row.id));
         mergeSheetData(remote);
         synced = true;
       } else updates.forEach(row => { state.headers[state.headers.findIndex(existing => existing.id === row.id)] = row; });
     } catch (error) {
       updates.forEach(row => { state.headers[state.headers.findIndex(existing => existing.id === row.id)] = row; });
-      setStorageStatus('Edit could not be confirmed in Google Sheet.', `${error.message} Shift changes are saved only in this browser.`);
+      setStorageStatus('Edit could not be confirmed in server.', `${error.message} Shift changes are saved only in this browser.`);
     }
     if (state.activeShift && affectedIds.includes(state.activeShift.id)) state.activeShift = updates.find(row => row.id === state.activeShift.id) || updated;
     state.inchargeNames = [...new Set([...(state.inchargeNames || []), displayIncharge(updated.incharge)])];
     persist(); refreshInchargeOptions(); renderHome(); renderReports();
     $('#editShiftDialog').close();
     showLoadingDetails(updated.id);
-    showToast(synced ? 'Shift details updated.' : 'Updated on this device only; Sheet sync needs checking.');
+    showToast(synced ? 'Shift details updated.' : 'Updated on this device only; Server sync needs checking.');
     submit.disabled = false;
   }
   function filteredStageRows() {
@@ -514,23 +547,23 @@
     saveButton.disabled = true;
     saveButton.textContent = 'Saving…';
     if (apiUrl) {
-      setStorageStatus('Saving to Google Sheet…', 'Waiting for the sheet to confirm the entry.');
+      setStorageStatus('Saving to server…', 'Waiting for the server to confirm the entry.');
       try {
         const shiftItems = state.pendingSaves.find(row => row.header.id === header.id)?.items || items;
-        await fetch(apiUrl, { method: 'POST', mode: 'no-cors', credentials: 'include', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: JSON.stringify({ action: 'save', header, items: shiftItems }) });
+        await sqlSave(header, shiftItems);
         const remote = await loadSheetData();
-        if (!saveMatches(remote,header,shiftItems)) throw new Error('The vehicle entry was not found in the sheet after saving.');
+        if (!saveMatches(remote,header,shiftItems)) throw new Error('The vehicle entry was not found in the server after saving.');
         clearQueuedSave(header.id);
         mergeSheetData(remote);
         persist(); renderHome();
         refreshInchargeOptions();
         refreshCustomerOptions();
-        setStorageStatus('Connected to Google Sheet.', 'Loading entries sync through the source sheet across authorized devices.');
-        $('#vehicleRows').replaceChildren(); addVehicleRow(); setActiveShiftMode(true); showToast('Vehicle saved to the Google Sheet. Add the next vehicle.');
+        setStorageStatus('Connected to server.', 'Entries are saved on the server and copied to the Google Sheet every 5 minutes.');
+        $('#vehicleRows').replaceChildren(); addVehicleRow(); setActiveShiftMode(true); showToast('Vehicle saved to the server. Add the next vehicle.');
       } catch (error) {
         state.activeShift = header; persist(); renderHome(); refreshCustomerOptions();
-        setStorageStatus('Google Sheet save could not be confirmed.', `${error.message} This entry and other vehicles in this shift remain saved in this browser. The next save will retry this shift.`);
-        $('#vehicleRows').replaceChildren(); addVehicleRow(); setActiveShiftMode(true); showToast('Saved in this browser. The next save will retry this shift to Google Sheet.');
+        setStorageStatus('server save could not be confirmed.', `${error.message} This entry and other vehicles in this shift remain saved in this browser. The next save will retry this shift.`);
+        $('#vehicleRows').replaceChildren(); addVehicleRow(); setActiveShiftMode(true); showToast('Saved in this browser. The next save will retry this shift to server.');
       } finally { saveButton.disabled = false; saveButton.textContent = state.activeShift ? 'Save vehicle & add next' : 'Save shift & vehicles'; }
       return;
     }
@@ -565,7 +598,7 @@
     if (name === 'AJEET') return showToast('AJAY select karein.');
     if (!inchargeNames().includes(name)) state.inchargeNames.push(name);
     persist(); refreshInchargeOptions(); $('#incharge').value = name;
-    showToast('Incharge added. It will sync to other devices after a loading entry is saved to the Sheet.');
+    showToast('Incharge added. It will sync to other devices after a loading entry is saved to the server.');
   });
   $('#addVehicleButton').addEventListener('click', () => addVehicleRow());
   $('#loadingForm').addEventListener('submit', saveForm);
@@ -574,6 +607,7 @@
   $('#clearFilters').addEventListener('click', () => { ['filterFrom','filterTo','filterShift','filterIncharge'].forEach(id => $(`#${id}`).value = ''); renderReports(); });
   $('#csvButton').addEventListener('click', downloadCSV);
   ['gapFrom','gapTo','gapSearch'].forEach(id => $(`#${id}`).addEventListener('input', renderGaps));
+  ['gapFrom','gapTo'].forEach(id => $(`#${id}`).addEventListener('change', loadStageRows));
   $('#clearGapFilters').addEventListener('click', () => { ['gapFrom','gapTo','gapSearch'].forEach(id => $(`#${id}`).value = ''); renderGaps(); });
   $('#printGapReport').addEventListener('click', () => {
     if (!renderGaps().length) return showToast('No product rows to include in this PDF.');
@@ -596,7 +630,8 @@
     event.target.value = '';
   });
   $('#loadingDate').value = todayISO(); addVehicleRow(); refreshCustomerOptions(); renderHome();
-  if (apiUrl) syncFromSheet(); else setStorageStatus('Google Sheet sync is not configured.', 'Records are saved in this browser until the sheet connector is set up.');
+  if (SQL) document.addEventListener('visibilitychange', () => { if (!document.hidden) syncFromSheet(); });
+  if (apiUrl) syncFromSheet(); else setStorageStatus('server sync is not configured.', 'Records are saved in this browser until the server connector is set up.');
 })();
 
 
