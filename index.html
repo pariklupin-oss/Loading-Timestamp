@@ -84,12 +84,18 @@
           </div>
           <div class="export-row"><button class="primary-button" id="printGapReport" type="button">Print / Save PDF</button></div>
         </section>
+
+        <section class="view" id="planView">
+          <div class="page-heading"><button class="back-button" data-view="home">←</button><div><p class="eyebrow">DISPATCH PLANNING</p><h1>Vehicle planning</h1></div><a class="text-button" href="../Starish-Report-Portal/vehicle.html" target="_blank" rel="noopener" style="margin-left:auto">Open full screen ↗</a></div>
+          <iframe id="planFrame" title="Vehicle planning" style="width:100%;height:calc(100vh - 190px);min-height:520px;border:1px solid var(--line);border-radius:14px;background:#fff"></iframe>
+        </section>
       </main>
 
       <nav class="bottom-nav" aria-label="Main navigation">
         <button class="nav-item selected" data-view="home"><span>⌂</span>Overview</button>
         <button class="nav-item" data-view="reports"><span>▤</span>Reports</button>
         <button class="nav-item" data-view="gaps"><span>◷</span>Stage gaps</button>
+        <button class="nav-item" data-view="plan"><span>🚚</span>Planning</button>
         <button class="nav-item nav-add" data-view="new"><span>＋</span>New entry</button>
       </nav>
     </div>
@@ -145,6 +151,11 @@
         });
         navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => reg.update()).catch(() => {});
       }
+    </script>
+    <script>
+      // 16-12-2026: Planning section = Vehicle Planner (same site), loaded only when opened
+      document.querySelectorAll('[data-view="plan"]').forEach(b => b.addEventListener('click', () => { const f = document.getElementById('planFrame'); if (!f.src) f.src = '../Starish-Report-Portal/vehicle.html?embed=1'; }));
+      if (location.hash === '#plan') setTimeout(() => document.querySelector('.nav-item[data-view="plan"]')?.click(), 300);
     </script>
   </body>
 </html>
