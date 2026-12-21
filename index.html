@@ -86,8 +86,8 @@
         </section>
 
         <section class="view" id="planView">
-          <div class="page-heading"><button class="back-button" data-view="home">←</button><div><p class="eyebrow">DISPATCH PLANNING</p><h1>Vehicle planning</h1></div><a class="text-button" href="../Starish-Report-Portal/vehicle.html" target="_blank" rel="noopener" style="margin-left:auto">Open full screen ↗</a></div>
-          <iframe id="planFrame" title="Vehicle planning" style="width:100%;height:calc(100vh - 190px);min-height:520px;border:1px solid var(--line);border-radius:14px;background:#fff"></iframe>
+          <div class="page-heading"><button class="back-button" data-view="home">←</button><h1>Dispatch Planning</h1></div>
+          <div id="loadingDispatch" data-loading-plan style="display:block;min-width:0;max-width:100%">Opening planning…</div>
         </section>
       </main>
 
@@ -153,8 +153,20 @@
       }
     </script>
     <script>
-      // 16-12-2026: Planning section = Vehicle Planner (same site), loaded only when opened
-      document.querySelectorAll('[data-view="plan"]').forEach(b => b.addEventListener('click', () => { const f = document.getElementById('planFrame'); if (!f.src) f.src = '../Starish-Report-Portal/vehicle.html?embed=1'; }));
+      let plannerStarted=false;
+      document.querySelectorAll('[data-view="plan"]').forEach(b => b.addEventListener('click', async () => {
+        if(plannerStarted)return;
+        plannerStarted=true;
+        const host=document.getElementById('loadingDispatch');
+        try{
+          const planner=await import('../Starish-Report-Portal/jobstatus.js?v=loading-plan-21');
+          await planner.openDispatchPlan(host,'loading-dispatch',false);
+        }catch(e){
+          plannerStarted=false;
+          const fresh=host.cloneNode(false);fresh.textContent='Could not open dispatch planning. Tap Planning to retry. '+e.message;
+          host.replaceWith(fresh);
+        }
+      }));
       if (location.hash === '#plan') setTimeout(() => document.querySelector('.nav-item[data-view="plan"]')?.click(), 300);
     </script>
   </body>
