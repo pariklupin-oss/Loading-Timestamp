@@ -159,7 +159,7 @@
         plannerStarted=true;
         const host=document.getElementById('loadingDispatch');
         try{
-          const planner=await import('../Starish-Report-Portal/jobstatus.js?v=loading-plan-21');
+          const planner=await import('../Starish-Report-Portal/jobstatus.js?v=loading-plan-22');
           await planner.openDispatchPlan(host,'loading-dispatch',false);
         }catch(e){
           plannerStarted=false;
