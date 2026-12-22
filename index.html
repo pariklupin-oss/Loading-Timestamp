@@ -7,7 +7,7 @@
     <meta name="description" content="Mobile loading timestamp log for dispatch teams." />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=18" />
     <title>Loading Log | Starish Autopac</title>
   </head>
   <body>
@@ -142,7 +142,7 @@
     <datalist id="customerOptions"></datalist>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="config.js?v=17"></script>
-    <script src="app.js?v=17" defer></script>
+    <script src="app.js?v=18" defer></script>
     <script>
       if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
         let refreshed = false;
@@ -159,7 +159,7 @@
         plannerStarted=true;
         const host=document.getElementById('loadingDispatch');
         try{
-          const planner=await import('../Starish-Report-Portal/jobstatus.js?v=loading-plan-29');
+          const planner=await import('../Starish-Report-Portal/jobstatus.js?v=loading-plan-30');
           await planner.openDispatchPlan(host,'loading-dispatch',false);
         }catch(e){
           plannerStarted=false;

@@ -133,8 +133,13 @@
     const options = $('#customerOptions');
     if (options) options.innerHTML = customerNames().map(name => `<option value="${escapeHtml(name)}"></option>`).join('');
   }
+  let storageNoteTimer = null;
   function setStorageStatus(title, detail) {
-    $$('.storage-note').forEach(note => { note.innerHTML = `<span>ⓘ</span><div><b>${escapeHtml(title)}</b><small>${escapeHtml(detail)}</small></div>`; });
+    // Normal "connected" status hides itself after 3 s; problems stay visible.
+    const ok = /^Connected to server/i.test(title);
+    clearTimeout(storageNoteTimer);
+    $$('.storage-note').forEach(note => { note.hidden = false; note.innerHTML = `<span>ⓘ</span><div><b>${escapeHtml(title)}</b><small>${escapeHtml(detail)}</small></div>`; });
+    if (ok) storageNoteTimer = setTimeout(() => $$('.storage-note').forEach(note => { note.hidden = true; }), 3000);
   }
   async function loadSheetData() {
     if (!SQL) return Promise.reject(new Error('Server connection is not configured.'));
