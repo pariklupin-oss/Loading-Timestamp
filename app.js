@@ -9,6 +9,9 @@
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let state;
   try { state = JSON.parse(localStorage.getItem(KEY)) || { headers: [], items: [] }; } catch { state = { headers: [], items: [] }; }
+  // Close a shift left open since before yesterday (entries stay saved)
+  try { const y = new Date(); y.setDate(y.getDate() - 1); const yISO = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`;
+    if (state.activeShift && String(state.activeShift.date || '').slice(0, 10) < yISO) { state.activeShift = null; localStorage.setItem(KEY, JSON.stringify(state)); } } catch (_) {}
   if (!Array.isArray(state.headers) || !Array.isArray(state.items)) state = { headers: [], items: [], stageRows: [] };
   if (!Array.isArray(state.stageRows)) state.stageRows = [];
   if (!Array.isArray(state.inchargeNames)) state.inchargeNames = [];
@@ -112,6 +115,12 @@
       customerNames: [...new Map([...(local.customerNames || []), ...(data.customerNames || [])].map(name => [String(name).trim().toLowerCase(), String(name).trim()])).values()].filter(Boolean),
       activeShift: local.activeShift ? pendingHeaders.find(row => row.id === local.activeShift.id) || (data.headers || []).find(row => row.id === local.activeShift.id) || local.activeShift : null
     };
+    // A shift left open for more than a day is closed automatically (its vehicles stay saved).
+    if (state.activeShift && state.activeShift.date) {
+      const y = new Date(); y.setDate(y.getDate() - 1);
+      const yISO = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`;
+      if (String(state.activeShift.date).slice(0, 10) < yISO) { state.activeShift = null; try { persist(); } catch (_) {} }
+    }
     return state;
   }
   function inchargeNames() {
