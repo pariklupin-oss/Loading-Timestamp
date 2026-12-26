@@ -88,7 +88,7 @@
         </section>
 
         <section class="view" id="planView">
-          <div class="page-heading"><button class="back-button" data-view="home">←</button><h1>Dispatch Planning</h1></div>
+          <div class="page-heading" style="flex-wrap:wrap"><button class="back-button" data-view="home">←</button><h1>Dispatch Planning</h1><div id="bomBar" title="BOM numbers from ERP — click to open the report in Starish Report Portal" style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto"></div></div>
           <div id="loadingDispatch" data-loading-plan style="display:block;min-width:0;max-width:100%">Opening planning…</div>
         </section>
       </main>
@@ -171,6 +171,13 @@
       }));
       if (location.hash === '#plan') setTimeout(() => document.querySelector('.nav-item[data-view="plan"]')?.click(), 300);
     </script>
-  </body>
+  <script>/* 26-12-2026: BOM numbers (ERP) on Dispatch Planning — click opens the report in Starish Report Portal */
+(function(){const U='https://axgyeppfrcmhwrpxztvv.supabase.co/rest/v1/rpc/bom_counts',K='sb_publishable_fVX7S1YB3Zank8FTUmlpXg_v0nkwLCT',P='https://pariklupin-oss.github.io/Starish-Report-Portal/#report=';
+const st='text-decoration:none;color:#0b4f4a;background:#e8f5f2;border:1px solid #b7ddd5;border-radius:14px;padding:4px 10px;font-size:12px;white-space:nowrap';
+async function go(){const el=document.getElementById('bomBar');if(!el)return;try{const r=await fetch(U,{method:'POST',headers:{apikey:K,Authorization:'Bearer '+K,'Content-Type':'application/json'},body:'{}'});if(!r.ok)return;const c=await r.json();
+const L=(rep,l,v)=>'<a style="'+st+'" href="'+P+encodeURIComponent(rep)+'" target="_blank" rel="noopener">'+l+' <b style="font-size:14px">'+(v==null?'—':v)+'</b></a>';
+el.innerHTML=L('Total BOM','Active BOM',c.active)+L('BOM Created','New today',c.today)+L('Duplicate BOM','Duplicate',c.dup)+L('BOM Process Check','Wrong process',c.wrong)+L('Print Machine Change','Machine to approve',c.pmc);}catch(e){}}
+go();setInterval(()=>{if(!document.hidden)go()},30*60000);})();</script>
+</body>
 </html>
 

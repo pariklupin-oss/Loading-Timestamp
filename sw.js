@@ -1,4 +1,4 @@
-const CACHE = 'starish-loading-log-v18-icon';
+const CACHE = 'starish-loading-log-v19-bom';
 const FILES = ['./', './index.html', './styles.css', './config.js', './config.js?v=17', './app.js', './app.js?v=17', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES.map(url => new Request(url, {cache: 'reload'})))).then(() => self.skipWaiting())));
 self.addEventListener('activate', event => event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('starish-loading-log-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())));
